@@ -3020,7 +3020,7 @@ pub fn shelf(
 ) {
     ui.add_space(8.0);
     theme::section_title(ui, palette, title);
-    shelf_cards(ui, id, add_contents);
+    shelf_cards(ui, palette, id, add_contents);
 }
 
 /// A shelf whose title opens a page, as Your top songs does; true when the
@@ -3034,24 +3034,126 @@ pub fn linked_shelf(
 ) -> bool {
     ui.add_space(8.0);
     let clicked = theme::link(ui, title, theme::bold(17.0), palette.text).clicked();
-    shelf_cards(ui, id, add_contents);
+    shelf_cards(ui, palette, id, add_contents);
     clicked
 }
 
-fn shelf_cards(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
+/// Across a shelf, the arrow buttons' diameter and their inset from the edge.
+const SHELF_ARROW: f32 = 40.0;
+const SHELF_ARROW_INSET: f32 = 6.0;
+
+/// Which way a shelf arrow scrolls the row.
+#[derive(Clone, Copy, PartialEq)]
+enum ShelfStep {
+    Back,
+    Forward,
+}
+
+/// The offset a shelf arrow scrolls to: nearly a full page, so the last
+/// card in view stays in sight, kept inside the row.
+fn shelf_target(offset: f32, view: f32, content: f32, step: ShelfStep) -> f32 {
+    let page = (view * 0.85).max(1.0);
+    let target = match step {
+        ShelfStep::Back => offset - page,
+        ShelfStep::Forward => offset + page,
+    };
+    target.clamp(0.0, (content - view).max(0.0))
+}
+
+fn shelf_cards(ui: &mut Ui, palette: &Palette, id: &str, add_contents: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
-    crate::autoscroll::show(
+    let step_id = ui.make_persistent_id(("shelf-step", id));
+    let step = ui.data_mut(|data| data.remove_temp::<f32>(step_id));
+    let row = crate::autoscroll::show(
         ui,
-        egui::ScrollArea::horizontal().id_salt(id),
+        egui::ScrollArea::horizontal()
+            .id_salt(id)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden),
         egui::Vec2b::new(true, false),
         |ui| {
+            if let Some(target) = step {
+                // The content starts at its own left edge, shifted left by
+                // the current offset, so a rect at `target` lands there.
+                let at = ui.max_rect().left_top() + vec2(target, 0.0);
+                ui.scroll_to_rect(
+                    Rect::from_min_size(at, vec2(1.0, 1.0)),
+                    Some(egui::Align::LEFT),
+                );
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = CARD_GAP / 2.0;
                 add_contents(ui);
             });
         },
     );
+    let rect = row.inner_rect;
+    let offset = row.state.offset.x;
+    let view = rect.width();
+    let content = row.content_size.x;
+    let hovered = ui
+        .ctx()
+        .pointer_hover_pos()
+        .is_some_and(|pos| rect.contains(pos))
+        && ui.is_enabled();
+    // Only a direction with more cards past the edge gets an arrow.
+    let can_back = offset > 0.5;
+    let can_forward = content - offset - view > 0.5;
+    let middle = rect.top() + 12.0 + CARD_ART / 2.0;
+    for (step, enabled, x) in [
+        (
+            ShelfStep::Back,
+            can_back,
+            rect.left() + SHELF_ARROW_INSET + SHELF_ARROW / 2.0,
+        ),
+        (
+            ShelfStep::Forward,
+            can_forward,
+            rect.right() - SHELF_ARROW_INSET - SHELF_ARROW / 2.0,
+        ),
+    ] {
+        if !enabled || !hovered || view < SHELF_ARROW * 3.0 {
+            continue;
+        }
+        let button = Rect::from_center_size(pos2(x, middle), Vec2::splat(SHELF_ARROW));
+        let arrow_id = id_with(ui, id, step);
+        let response = ui.interact(button, arrow_id, Sense::click());
+        let (label, icon) = match step {
+            ShelfStep::Back => ("Scroll left", Icon::ChevronLeft),
+            ShelfStep::Forward => ("Scroll right", Icon::ChevronRight),
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        let hot = response.hovered();
+        let painter = ui.painter();
+        let radius = SHELF_ARROW / 2.0 * if hot { 1.06 } else { 1.0 };
+        painter.circle_filled(
+            button.center(),
+            radius + 1.0,
+            palette.shadow.gamma_multiply(0.5),
+        );
+        painter.circle_filled(
+            button.center(),
+            radius,
+            if hot {
+                palette.solid_hover()
+            } else {
+                palette.solid()
+            },
+        );
+        let glyph = Rect::from_center_size(button.center(), Vec2::splat(SHELF_ARROW * 0.5));
+        icon.image(palette.on_solid(), SHELF_ARROW * 0.5)
+            .paint_at(ui, glyph);
+        theme::focus_ring(ui, &response);
+        if response.clicked() {
+            let target = shelf_target(offset, view, content, step);
+            ui.data_mut(|data| data.insert_temp(step_id, target));
+            ui.ctx().request_repaint();
+        }
+    }
     ui.add_space(12.0);
+}
+
+fn id_with(ui: &Ui, id: &str, step: ShelfStep) -> egui::Id {
+    ui.make_persistent_id(("shelf-arrow", id, matches!(step, ShelfStep::Forward)))
 }
 
 /// A wrapping grid of cards.
@@ -4233,6 +4335,18 @@ pub fn copyable_text(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shelf_arrows_scroll_a_page_and_stay_inside_the_row() {
+        use super::{ShelfStep, shelf_target};
+        assert_eq!(shelf_target(0.0, 1000.0, 3000.0, ShelfStep::Forward), 850.0);
+        assert_eq!(shelf_target(850.0, 1000.0, 3000.0, ShelfStep::Back), 0.0);
+        assert_eq!(
+            shelf_target(1900.0, 1000.0, 3000.0, ShelfStep::Forward),
+            2000.0
+        );
+        assert_eq!(shelf_target(0.0, 1000.0, 800.0, ShelfStep::Forward), 0.0);
+    }
+
     use super::*;
     use crate::app::{App, AppOptions};
     use crate::model::{Action, Page};
