@@ -239,6 +239,25 @@ fn pill_fill(palette: &Palette) -> egui::Color32 {
     }
 }
 
+/// Focuses the search field `id` and selects `query`, as browsers do, so
+/// typing replaces it. Apply this before the field draws: egui handles typed
+/// text inside `TextEdit::show`, so a character arriving this frame must
+/// already see the selection.
+pub(crate) fn focus_and_select(ctx: &egui::Context, id: egui::Id, query: &str) {
+    let end = query.chars().count();
+    if end > 0 {
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(end),
+            )));
+        state.store(ctx, id);
+    }
+    ctx.memory_mut(|memory| memory.request_focus(id));
+}
+
 /// The one search field for all of Spotify, wherever it is drawn: in the
 /// sidebar, or in this bar while the sidebar is hidden. Typing opens the
 /// search page; Enter searches at once; Escape lets go of the field.
@@ -246,6 +265,10 @@ pub(crate) fn global_search(app: &mut App, ui: &mut egui::Ui, width: f32, hint: 
     let palette = app.palette;
     let id = egui::Id::new("global-search");
     let before = app.search.query.clone();
+    if app.search.focus_requested {
+        app.search.focus_requested = false;
+        focus_and_select(ui.ctx(), id, &app.search.query);
+    }
     let selected = egui::TextEdit::load_state(ui.ctx(), id)
         .and_then(|state| state.cursor.char_range())
         .is_some_and(|range| !range.is_empty());
@@ -265,10 +288,6 @@ pub(crate) fn global_search(app: &mut App, ui: &mut egui::Ui, width: f32, hint: 
             rect,
             super::keys::platform_shortcut("Ctrl F", "Cmd F"),
         );
-    }
-    if app.search.focus_requested {
-        app.search.focus_requested = false;
-        response.request_focus();
     }
     // Clear empties the field and hands it focus in the same frame.
     // Neither should leave the page: only typing a query does.

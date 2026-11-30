@@ -3800,7 +3800,7 @@ pub const UPSTREAM_URL: &str = "https://github.com/crmne/spotifast";
 
 /// The upstream Spotifast release last merged into Ninetale. Bump it with
 /// each upstream sync.
-pub const UPSTREAM_VERSION: &str = "0.17.2";
+pub const UPSTREAM_VERSION: &str = "0.17.3";
 
 /// The GitHub badge's edge, and its gap from the word before it.
 pub const CREDIT_BADGE_SIZE: f32 = 14.0;
