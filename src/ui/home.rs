@@ -204,6 +204,10 @@ fn search_box(app: &mut App, ui: &mut egui::Ui) {
         String::new()
     };
     let before = text.clone();
+    if app.search.focus_requested {
+        app.search.focus_requested = false;
+        super::topbar::focus_and_select(ui.ctx(), id, &text);
+    }
     let selected = egui::TextEdit::load_state(ui.ctx(), id)
         .and_then(|state| state.cursor.char_range())
         .is_some_and(|range| !range.is_empty());
@@ -221,10 +225,6 @@ fn search_box(app: &mut App, ui: &mut egui::Ui) {
     );
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(hint.as_ref()));
-    if app.search.focus_requested {
-        app.search.focus_requested = false;
-        response.request_focus();
-    }
     if text != before {
         // Typing over a selection, or emptying the box, starts a new query
         // rather than editing the last one.
@@ -484,7 +484,7 @@ fn quick_access_tiles(app: &App) -> Vec<Tile> {
     let collection = app
         .user
         .as_ref()
-        .map(|user| format!("spotify:user:{}:collection", user.id));
+        .map(|user| crate::link::liked_songs_uri(&user.id));
     let liked_tile = || Tile {
         image: None,
         name: gettext(app.locale, "Liked Songs").into_owned(),
